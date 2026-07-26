@@ -58,6 +58,8 @@ Each SQL file in `migrations/` represents one schema version. Metadata is tracke
 
 This is for human reference only — no automation depends on it.
 
+**Image ↔ Database Compatibility:** For tracking which application image version is compatible with which database schema version, see `0000_compatibility_matrix` repository.
+
 ## Git Workflow
 
 - Never push directly to `main`
