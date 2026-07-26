@@ -70,7 +70,7 @@ Image tags map to database schema version:
 - `backend:v1.1.0` = schema version 2
 - `backend:v1.2.0` = schema version 3
 
-Environment metadata (see `0000_k8s_deployments/`):
+Environment metadata (see `1000_k8s_deployments/`):
 - `staging/metadata.yaml` — which version is deployed to staging
 - `production/metadata.yaml` — which version is deployed to production
 
