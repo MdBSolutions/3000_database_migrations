@@ -24,15 +24,17 @@ source ./scripts/setup_vault_creds.sh
 
 - `migrations/` — Flyway migration files
   - Format: `V[version]__[description].sql` (e.g., `V001__initial_schema.sql`)
-  - Each UP migration is a single SQL file
   - Migrations are applied in version order (automatic by Flyway)
-  - **All migrations are mandatory** — quality-gate enforces undo scripts
+  - Community Edition: no undo scripts needed (rollback uses backup/restore)
 
 - `scripts/` — Helper scripts
   - `setup_vault_creds.sh` — Load credentials from Vault (MUST RUN FIRST)
-  - `migrate_and_verify.sh` — Run migrations + verify via Flyway history
+  - `migrate_and_verify.sh` — Create backup, run migrations, verify via Flyway history
   - `check_version.sh` — Check current schema version
-  - `rollback.sh` — Undo migrations to a target version
+  - `backup_database.sh` — Create timestamped backup before migrations
+  - `restore_from_backup.sh` — Restore database from backup file
+  
+- `rollback.sh` — Restore database to a previous state (manual backup selection)
 
 - `flyway.conf` — Flyway configuration (uses env vars for credentials, no hardcoding)
 
@@ -149,6 +151,7 @@ flyway -configFiles=flyway.conf -locations=filesystem:./migrations migrate
 ```sql
 -- Creates tables and indexes
 -- Flyway applies this automatically
+-- Must be idempotent (safe to run if partially completed)
 
 CREATE TABLE IF NOT EXISTS users (
   id INT PRIMARY KEY AUTO_INCREMENT,
@@ -165,48 +168,56 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX idx_users_email ON users(email);
 ```
 
-### UNDO Script (`U001__initial_schema.sql`)
-```sql
--- Undoes all changes from V001__initial_schema.sql
--- Flyway runs this during undo
-
-DROP INDEX IF EXISTS idx_users_email ON users;
-DROP TABLE IF EXISTS sessions;
-DROP TABLE IF EXISTS users;
-```
-
 **Rules:**
-- UNDO reverses all changes in exact opposite order
-- Drop indexes before tables
+- Use `IF NOT EXISTS` to be idempotent
+- Safe to run multiple times (no errors if object already exists)
+- No manual steps — all logic in SQL
 - Handle foreign key constraints
-- Be idempotent (safe to run multiple times)
 
-## Rollback Strategy
+**Note:** Community Edition does NOT support undo scripts (U-prefix). Rollback uses backup/restore instead.
 
-### Check Undo Scripts
-Before rollback, verify U-scripts exist:
-```bash
-ls -la migrations/U*.sql
-```
+## Rollback Strategy (Backup/Restore)
 
-### Undo to Target Version
+Flyway Community Edition does NOT support undo scripts. Instead, we use **backup/restore**:
+
+### Automatic Backups
+Every time you run migrations, a backup is created automatically:
 ```bash
 source ./scripts/setup_vault_creds.sh
-./rollback.sh [target_version]
+./scripts/migrate_and_verify.sh
+# Creates backup in /tmp/database_backups/backup_YYYYMMDD_HHMMSS.sql
+# Then applies migrations
+```
 
-# Examples:
-./rollback.sh 0    # Undo ALL migrations
-./rollback.sh 1    # Undo to version 1 (version 1 stays applied)
-./rollback.sh 2    # Undo to version 2
+### Manual Backup
+Create a backup anytime:
+```bash
+source ./scripts/setup_vault_creds.sh
+./scripts/backup_database.sh
+# Creates backup in /tmp/database_backups/backup_YYYYMMDD_HHMMSS.sql
+```
+
+### Restore from Backup
+Restore to a previous state:
+```bash
+source ./scripts/setup_vault_creds.sh
+./rollback.sh
+# Lists available backups
+# Prompts you to select one
+# Restores database to that state
 ```
 
 ### Test Rollback and Re-apply
 ```bash
-# Undo all
+# Run migrations (creates backup automatically)
 source ./scripts/setup_vault_creds.sh
-./rollback.sh 0
+./scripts/migrate_and_verify.sh
 
-# Re-apply all (tests idempotency)
+# Restore to previous state
+./rollback.sh
+# Select backup from list
+
+# Re-apply migrations (creates new backup, tests idempotency)
 ./scripts/migrate_and_verify.sh
 ```
 
@@ -237,15 +248,19 @@ mysql -h $DB_HOST -u $DB_USER -p$DB_PASSWORD $DB_NAME -e \
 ## Git Workflow
 
 1. Create feature branch: `git checkout -b feature/add-orders-table`
-2. Add migration files:
-   - `migrations/V002__add_orders_table.sql` (UP)
-   - `migrations/U002__add_orders_table.sql` (UNDO)
-3. Test locally: `source ./scripts/setup_vault_creds.sh && ./scripts/migrate_and_verify.sh`
-4. Test rollback: `./rollback.sh 1 && ./scripts/migrate_and_verify.sh`
-5. Commit + push: `git commit -m "Add orders table (V002)"`
-6. Create PR (review schema change)
-7. Merge to `main` (quality-gate must pass)
-8. CI/CD runs migration automatically
+2. Add migration file:
+   - `migrations/V002__add_orders_table.sql` (UP migration only)
+3. Test locally:
+   ```bash
+   source ./scripts/setup_vault_creds.sh
+   ./scripts/migrate_and_verify.sh          # Apply migration + verify
+   ./rollback.sh                             # Select backup to restore
+   ./scripts/migrate_and_verify.sh          # Re-apply (test idempotency)
+   ```
+4. Commit + push: `git commit -m "Add orders table (V002)"`
+5. Create PR (review schema change)
+6. Merge to `main` (quality-gate must pass)
+7. CI/CD runs migration automatically
 
 ## Development
 
@@ -258,18 +273,20 @@ export DB_NAME=test_gekochtonline
 export DB_USER=root
 export DB_PASSWORD=
 
-# Apply migrations
+# Apply migrations (creates backup automatically)
 ./scripts/migrate_and_verify.sh
 
 # Test rollback
-./rollback.sh 0
+./rollback.sh
+# Select backup from list
 
-# Re-apply
+# Re-apply (test idempotency)
 ./scripts/migrate_and_verify.sh
 ```
 
 ### Validation
-- All migration files must have corresponding undo scripts
+- Each UP migration must be idempotent (use `IF NOT EXISTS`)
 - No hardcoded credentials in any file
 - Flyway checksum validation enforced (no modifying applied migrations)
 - All scripts must work with Vault credentials
+- Backups must be readable and restorable

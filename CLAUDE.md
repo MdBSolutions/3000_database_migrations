@@ -22,8 +22,8 @@ Seit 26-07-2026: **Removed custom `schema_versions` table.** Flyway manages all 
 
 1. **Naming** (Flyway standard):
    - UP: `V[version]__[description].sql` (e.g., `V001__initial_schema.sql`, `V002__add_users.sql`)
-   - UNDO: `U[version]__[description].sql` (e.g., `U001__initial_schema.sql`)
    - Migration files must use `__` (double underscore) as separator
+   - Note: Community Edition does NOT support U-prefixed (undo) migrations
    
 2. **Idempotency**: Migrations moeten idempotent zijn (safe to re-run)
    - Use `IF NOT EXISTS` for CREATE statements
@@ -33,6 +33,19 @@ Seit 26-07-2026: **Removed custom `schema_versions` table.** Flyway manages all 
 3. **Format**: SQL (dialect: MySQL 8.0+)
 
 4. **Order**: Flyway applies migrations in version order (automatic)
+
+## Rollback Strategy (Community Edition)
+
+Flyway Community Edition does NOT support undo (`U`-prefix migrations). Instead, we use **backup/restore**:
+
+1. **Before migrations**: `./scripts/backup_database.sh` creates a timestamped SQL backup
+2. **If rollback needed**: `./rollback.sh` restores from a previous backup
+3. **After restore**: Re-run `./scripts/migrate_and_verify.sh` from known-good migration version
+
+This is more reliable than database-level undo:
+- Backup is the source of truth (not Flyway's state table)
+- Restore handles complex schema states gracefully
+- No Teams/Pro license required
 
 ## Credentials & Security
 
@@ -90,37 +103,29 @@ Flyway automatically creates and maintains `flyway_schema_history`:
 | execution_time | INT | How long it took (milliseconds) |
 | success | BOOLEAN | Whether the migration succeeded |
 
-### Migration Pairs: V and U scripts
+### UP Migrations Only
 
-Every migration consists of TWO files:
+With Community Edition, each migration has ONE file:
 
 1. **UP script** (`V[version]__[description].sql`):
    - Creates tables, columns, indexes
    - Must be idempotent (safe to run if partially completed)
    - Applied by Flyway in version order
 
-2. **UNDO script** (`U[version]__[description].sql`):
-   - Reverses all changes from the UP script
-   - Runs in REVERSE order during undo
-   - Must be idempotent and restore exact previous state
-   - Example: if UP adds 3 columns, UNDO must drop all 3
+**No UNDO scripts needed.** Rollback uses backup/restore instead (see below).
 
-### Undo/Rollback Rules
+### Migration Rules
 
 1. **Never modify existing migrations**: Flyway checksums will detect changes.
    If you change an already-applied migration, Flyway will fail validation.
    
-2. **Undo scripts are mandatory**: No `U[version]__.sql` = migration cannot be undone.
-   Quality-gate will reject PRs without undo scripts.
+2. **Idempotency required**: UP scripts must handle partial state.
+   - Use `IF NOT EXISTS` to avoid errors if re-run
+   - Use `IF EXISTS` for DROP statements
+   
+3. **No manual steps**: All migration logic must be in SQL (no stored procedures or triggers needed)
 
-3. **Reverse order matters**: Undo scripts run in reverse version order.
-   If migration V003 depends on tables from V001, undo handles it correctly.
-
-4. **Idempotent UNDO scripts**: Like UP scripts, UNDO scripts can be interrupted
-   and restarted without corrupting the database.
-   Use `IF EXISTS` and handle partial state.
-
-### Testing Rollback
+### Testing Rollback (Backup/Restore)
 
 Before merging a migration PR:
 ```bash
@@ -129,15 +134,15 @@ source ./scripts/setup_vault_creds.sh
 
 # Test on dev database first
 ./scripts/migrate_and_verify.sh
-# All migrations applied, Flyway history updated
+# Creates backup automatically, applies migrations, Flyway history updated
 
-# Test undo to version 0 (empty database)
-./rollback.sh 0
-# Database schema empty, all tables dropped
+# Test restore (rolls back to state before migrations)
+./rollback.sh
+# Select backup to restore from list
 
 # Test re-apply (idempotency check)
 ./scripts/migrate_and_verify.sh
-# Should succeed, schema restored
+# Should succeed, schema restored, new backup created
 ```
 
 ## Running Migrations

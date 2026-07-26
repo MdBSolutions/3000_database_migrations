@@ -29,7 +29,19 @@ if ! command -v flyway &> /dev/null; then
 fi
 
 echo "Running Flyway migrations on $DB_NAME@$DB_HOST..."
+echo ""
 
+# Create backup before running migrations
+echo "Step 1: Creating pre-migration backup..."
+BACKUP_SCRIPT="$(dirname "$0")/backup_database.sh"
+if [ -f "$BACKUP_SCRIPT" ]; then
+    bash "$BACKUP_SCRIPT"
+else
+    echo "Warning: backup_database.sh not found. Skipping backup."
+fi
+echo ""
+
+echo "Step 2: Running Flyway migrations..."
 # Run Flyway migration
 flyway -configFiles="$FLYWAY_CONF" -locations=filesystem:./migrations migrate
 
