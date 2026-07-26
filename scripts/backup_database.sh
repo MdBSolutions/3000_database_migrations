@@ -17,6 +17,7 @@ DB_PASSWORD=${DB_PASSWORD:?Error: DB_PASSWORD env var required}
 
 BACKUP_DIR="/tmp/database_backups"
 mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"  # Restrict to owner only (security)
 
 BACKUP_FILE="$BACKUP_DIR/backup_$(date +%Y%m%d_%H%M%S).sql"
 
@@ -26,6 +27,7 @@ echo ""
 
 # Create backup via mysqldump (password via stdin)
 if echo "$DB_PASSWORD" | mysqldump -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --password "$DB_NAME" > "$BACKUP_FILE" 2>&1; then
+    chmod 600 "$BACKUP_FILE"  # Restrict to owner only (security)
     BACKUP_SIZE=$(du -h "$BACKUP_FILE" | cut -f1)
     echo "Backup succeeded: $BACKUP_FILE ($BACKUP_SIZE)"
     echo "Backup file can be used to restore with: ./scripts/restore_from_backup.sh $BACKUP_FILE"

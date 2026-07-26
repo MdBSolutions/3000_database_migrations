@@ -42,7 +42,9 @@ source ./scripts/setup_vault_creds.sh
 
 Migrations are run **before** application deployment:
 
-1. Developer commits SQL schema change to `migrations/` folder (UP + UNDO)
+1. Developer commits SQL schema change to `migrations/` folder (UP migration only)
+   - Flyway Community Edition does NOT support UNDO migrations
+   - Rollback uses backup/restore strategy instead (see below)
 2. CI/CD pipeline:
    - Loads credentials from Vault: `source ./scripts/setup_vault_creds.sh`
    - Runs: `./scripts/migrate_and_verify.sh`

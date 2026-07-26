@@ -49,7 +49,8 @@ echo ""
 echo "Restoring database from $BACKUP_FILE..."
 
 # Restore via MySQL (password via stdin)
-if cat "$BACKUP_FILE" | (echo "$DB_PASSWORD" | mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --password "$DB_NAME") 2>&1; then
+# Use process substitution to pipe both password and backup SQL to mysql
+if { echo "$DB_PASSWORD"; cat "$BACKUP_FILE"; } | mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" --password 2>&1; then
     echo "Restore succeeded"
     echo "Database $DB_NAME is now restored to the state in the backup"
     exit 0
