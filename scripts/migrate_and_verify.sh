@@ -1,60 +1,62 @@
 #!/bin/bash
 
-# Run migrations and verify schema_versions table
-# Usage: ./scripts/migrate_and_verify.sh
+# Run migrations with Flyway and verify schema version
+# Usage: source ./scripts/setup_vault_creds.sh && ./scripts/migrate_and_verify.sh
+# Or set: DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD (required)
 
 set -euo pipefail
 
-# Configuration
+# Validate required environment variables
+DB_HOST=${DB_HOST:?Error: DB_HOST env var required}
+DB_PORT=${DB_PORT:-3306}
+DB_NAME=${DB_NAME:?Error: DB_NAME env var required}
+DB_USER=${DB_USER:?Error: DB_USER env var required}
+DB_PASSWORD=${DB_PASSWORD:?Error: DB_PASSWORD env var required}
+
 FLYWAY_CONF="flyway.conf"
-DB_HOST="${DB_HOST:-10.0.0.20}"
-DB_PORT="${DB_PORT:-3306}"
-DB_NAME="${DB_NAME:-gekochtonline}"
-DB_USER="${DB_USER:-}"
-DB_PASSWORD="${DB_PASSWORD:-}"
 
 # Verify flyway.conf exists
 if [ ! -f "$FLYWAY_CONF" ]; then
-    echo "Error: flyway.conf not found"
+    echo "Error: flyway.conf not found in $(pwd)"
     exit 1
 fi
 
-echo "Running migrations with Flyway..."
+# Verify Flyway is installed
+if ! command -v flyway &> /dev/null; then
+    echo "Error: Flyway not installed"
+    echo "Install with: brew install flyway (macOS) or download from https://flywaydb.org/"
+    exit 1
+fi
+
+echo "Running Flyway migrations on $DB_NAME@$DB_HOST..."
 
 # Run Flyway migration
-if command -v flyway &> /dev/null; then
-    flyway -configFiles="$FLYWAY_CONF" -locations=filesystem:./migrations migrate
-else
-    echo "Error: Flyway not installed. Install with: brew install flyway (macOS) or download from https://flywaydb.org/"
-    exit 1
-fi
+flyway -configFiles="$FLYWAY_CONF" -locations=filesystem:./migrations migrate
 
 echo ""
-echo "Migration complete. Verifying schema version..."
+echo "Migrations complete. Verifying with Flyway schema history..."
+echo ""
 
-# Query current version
-if [ -z "$DB_PASSWORD" ]; then
-    RESULT=$(mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" -e \
-        "SELECT COALESCE(MAX(version), 0) as current_version FROM schema_versions;" 2>/dev/null | tail -1)
-else
-    RESULT=$(mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" -e \
-        "SELECT COALESCE(MAX(version), 0) as current_version FROM schema_versions;" 2>/dev/null | tail -1)
+# Helper function: run MySQL query safely (password via stdin)
+run_mysql() {
+    local query="$1"
+    echo "$DB_PASSWORD" | mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" --password --batch --skip-column-names -e "$query"
+}
+
+# Get current highest applied version
+CURRENT_VERSION=$(run_mysql "SELECT COALESCE(MAX(version), 0) FROM flyway_schema_history WHERE success = true;" 2>/dev/null || echo "0")
+
+if [ -z "$CURRENT_VERSION" ]; then
+    CURRENT_VERSION=0
 fi
 
-CURRENT_VERSION="${RESULT:-0}"
 echo "Current schema version: $CURRENT_VERSION"
-
-# List all applied migrations
 echo ""
-echo "Applied migrations:"
+echo "Applied migrations (from flyway_schema_history):"
+echo ""
 
-if [ -z "$DB_PASSWORD" ]; then
-    mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" -e \
-        "SELECT version, description, applied_at, applied_by, execution_time FROM schema_versions ORDER BY version;" 2>/dev/null
-else
-    mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" -e \
-        "SELECT version, description, applied_at, applied_by, execution_time FROM schema_versions ORDER BY version;" 2>/dev/null
-fi
+# Show all applied migrations
+run_mysql "SELECT installed_rank, version, description, type, installed_by, installed_on, success FROM flyway_schema_history ORDER BY installed_rank;" 2>/dev/null || echo "Error querying flyway_schema_history"
 
 echo ""
-echo "Success: Migrations applied and verified"
+echo "Success: Flyway migrations applied and verified"

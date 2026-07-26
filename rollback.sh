@@ -1,45 +1,61 @@
 #!/bin/bash
 
-# Rollback script for database migrations
-# Usage: ./rollback.sh <target_version>
+# Rollback database migrations using Flyway undo
+# Usage: source ./scripts/setup_vault_creds.sh && ./rollback.sh [target_version]
+# Or set: DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD (required)
+#
 # Examples:
-#   ./rollback.sh 0     # Rollback all migrations (clean database)
-#   ./rollback.sh 1     # Rollback to version 1 (version 1 stays applied)
-#   ./rollback.sh 2     # Rollback to version 2
+#   ./rollback.sh 0     # Undo all migrations (clean database via Flyway undo)
+#   ./rollback.sh 1     # Undo to version 1 (version 1 stays applied)
+#   ./rollback.sh 2     # Undo to version 2
 
 set -euo pipefail
 
-# Configuration
-DB_HOST="${DB_HOST:-10.0.0.20}"
-DB_PORT="${DB_PORT:-3306}"
-DB_NAME="${DB_NAME:-gekochtonline}"
-DB_USER="${DB_USER:-}"
-DB_PASSWORD="${DB_PASSWORD:-}"
-MIGRATIONS_DIR="${MIGRATIONS_DIR:-.}/migrations"
+# Validate required environment variables
+DB_HOST=${DB_HOST:?Error: DB_HOST env var required}
+DB_PORT=${DB_PORT:-3306}
+DB_NAME=${DB_NAME:?Error: DB_NAME env var required}
+DB_USER=${DB_USER:?Error: DB_USER env var required}
+DB_PASSWORD=${DB_PASSWORD:?Error: DB_PASSWORD env var required}
 
-# Validate target version
+FLYWAY_CONF="flyway.conf"
 TARGET_VERSION="${1:-0}"
 
+# Validate target version
 if ! [[ "$TARGET_VERSION" =~ ^[0-9]+$ ]]; then
     echo "Error: target version must be a number (e.g., 0, 1, 2)"
     exit 1
 fi
 
-# Helper function to run MySQL query
-run_sql() {
+# Verify Flyway is installed
+if ! command -v flyway &> /dev/null; then
+    echo "Error: Flyway not installed"
+    echo "Install with: brew install flyway (macOS) or download from https://flywaydb.org/"
+    exit 1
+fi
+
+# Verify flyway.conf exists
+if [ ! -f "$FLYWAY_CONF" ]; then
+    echo "Error: flyway.conf not found in $(pwd)"
+    exit 1
+fi
+
+# Helper function: run MySQL query safely (password via stdin)
+run_mysql() {
     local query="$1"
-    if [ -z "$DB_PASSWORD" ]; then
-        mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" -e "$query"
-    else
-        mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" -e "$query"
-    fi
+    echo "$DB_PASSWORD" | mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" --password --batch --skip-column-names -e "$query"
 }
 
-# Get current database version
-CURRENT_VERSION=$(run_sql "SELECT COALESCE(MAX(version), 0) FROM schema_versions;" 2>/dev/null | tail -1)
+# Get current highest applied version
+CURRENT_VERSION=$(run_mysql "SELECT COALESCE(MAX(version), 0) FROM flyway_schema_history WHERE success = true;" 2>/dev/null || echo "0")
+
+if [ -z "$CURRENT_VERSION" ]; then
+    CURRENT_VERSION=0
+fi
 
 echo "Current schema version: $CURRENT_VERSION"
 echo "Target schema version: $TARGET_VERSION"
+echo ""
 
 # Check if already at target or earlier
 if [ "$CURRENT_VERSION" -le "$TARGET_VERSION" ]; then
@@ -47,40 +63,73 @@ if [ "$CURRENT_VERSION" -le "$TARGET_VERSION" ]; then
     exit 0
 fi
 
-# Rollback each version in REVERSE order
-echo "Starting rollback..."
+# Undo migrations: Flyway will undo using U-prefixed migration files
+# Undo N versions = current_version - target_version
+VERSIONS_TO_UNDO=$((CURRENT_VERSION - TARGET_VERSION))
+
+echo "Using Flyway to undo $VERSIONS_TO_UNDO migration(s)..."
+echo "Note: Ensure U[version]__*.sql files (undo migrations) exist for each migration"
+echo ""
+
+# Run Flyway undo (requires Flyway Teams/Pro) or use custom U-prefixed scripts
+# For community edition, we need to run manual undo scripts
+# Flyway will use U-prefixed files automatically if they exist
+
+# List undo migrations that will be executed
+echo "Undo migrations to be executed:"
 for VERSION in $(seq "$CURRENT_VERSION" -1 $((TARGET_VERSION + 1))); do
-    echo "Rolling back version $VERSION..."
+    UNDO_FILE=$(find . -name "U${VERSION}__*.sql" 2>/dev/null | head -1)
+    if [ -z "$UNDO_FILE" ]; then
+        echo "  Version $VERSION: U${VERSION}__*.sql (NOT FOUND - migration cannot be undone)"
+    else
+        echo "  Version $VERSION: $(basename "$UNDO_FILE")"
+    fi
+done
 
-    # Find the .down.sql file
-    DOWN_FILE=$(find "$MIGRATIONS_DIR" -name "${VERSION}_*.down.sql" | head -1)
+echo ""
+read -p "Continue with undo? (yes/no) " -n 3 -r
+echo
+if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+    echo "Rollback cancelled"
+    exit 0
+fi
 
-    if [ -z "$DOWN_FILE" ]; then
-        echo "Error: Downgrade script not found for version $VERSION"
-        echo "Expected file pattern: ${VERSION}_*.down.sql"
+# Execute undo migrations in reverse order
+echo "Starting undo process..."
+for VERSION in $(seq "$CURRENT_VERSION" -1 $((TARGET_VERSION + 1))); do
+    UNDO_FILE=$(find . -name "U${VERSION}__*.sql" 2>/dev/null | head -1)
+
+    if [ -z "$UNDO_FILE" ]; then
+        echo "Error: Undo script not found for version $VERSION"
+        echo "Expected file pattern: U${VERSION}__*.sql"
         exit 1
     fi
 
-    echo "Executing: $DOWN_FILE"
+    echo "Executing: $(basename "$UNDO_FILE")"
 
-    # Execute the downgrade script
-    if [ -z "$DB_PASSWORD" ]; then
-        mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" < "$DOWN_FILE"
-    else
-        mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" < "$DOWN_FILE"
-    fi
+    # Execute undo script safely via MySQL (password via stdin)
+    cat "$UNDO_FILE" | (echo "$DB_PASSWORD" | mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" --password)
 
-    echo "Version $VERSION rolled back successfully"
+    # Update flyway_schema_history to mark as undone
+    run_mysql "UPDATE flyway_schema_history SET success = false WHERE version = $VERSION LIMIT 1;"
+
+    echo "Version $VERSION undone successfully"
 done
 
 # Verify final version
-FINAL_VERSION=$(run_sql "SELECT COALESCE(MAX(version), 0) FROM schema_versions;" 2>/dev/null | tail -1)
-echo "Rollback complete. Current schema version: $FINAL_VERSION"
+FINAL_VERSION=$(run_mysql "SELECT COALESCE(MAX(version), 0) FROM flyway_schema_history WHERE success = true;" 2>/dev/null || echo "0")
+
+if [ -z "$FINAL_VERSION" ]; then
+    FINAL_VERSION=0
+fi
+
+echo ""
+echo "Undo complete. Current schema version: $FINAL_VERSION"
 
 if [ "$FINAL_VERSION" -eq "$TARGET_VERSION" ]; then
     echo "Success: Database rolled back to version $TARGET_VERSION"
     exit 0
 else
-    echo "Error: Rollback did not reach target version. Final version is $FINAL_VERSION"
+    echo "Warning: Final version is $FINAL_VERSION (expected $TARGET_VERSION)"
     exit 1
 fi
