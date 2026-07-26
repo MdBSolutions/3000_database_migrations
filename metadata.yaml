@@ -1,0 +1,13 @@
+# Database schema versioning metadata
+# Simple reference-only tracking (no automation)
+# Each SQL file in migrations/ is a version
+
+current_version: 1
+previous_version: 0
+last_updated: 2026-07-26
+
+versions:
+  1:
+    description: "Initial schema (users, sessions tables)"
+    date: 2026-07-26
+    file: "migrations/V001__initial_schema.sql"
