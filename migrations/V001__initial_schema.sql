@@ -1,6 +1,6 @@
 -- Initial schema setup
 -- Created: 2026-07-26
--- Versioning: Flyway manages migration tracking via flyway_schema_history table
+-- Versioning: Simple reference-only tracking via metadata.yaml (no external tools)
 
 CREATE TABLE IF NOT EXISTS users (
   id INT PRIMARY KEY AUTO_INCREMENT,
@@ -19,5 +19,5 @@ CREATE TABLE IF NOT EXISTS sessions (
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
-CREATE INDEX idx_users_email ON users(email);
-CREATE INDEX idx_sessions_user_id ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
