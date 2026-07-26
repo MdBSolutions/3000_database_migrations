@@ -1,4 +1,4 @@
-# 0000_database_migrations
+# 3000_database_migrations
 
 Database schema versions. Simple SQL file versioning with metadata tracking.
 
@@ -70,9 +70,9 @@ Image tags map to database schema version:
 - `backend:v1.1.0` = schema version 2
 - `backend:v1.2.0` = schema version 3
 
-Environment metadata (see `1000_k8s_deployments/`):
-- `staging/metadata.yaml` — which version is deployed to staging
-- `production/metadata.yaml` — which version is deployed to production
+Environment metadata (see `1000_deploy_versions/`):
+- `staging.yaml` — which version is deployed to staging
+- `production.yaml` — which version is deployed to production
 
 ## Git Workflow
 

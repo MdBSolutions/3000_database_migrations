@@ -1,4 +1,4 @@
-# CLAUDE.md - 0000_database_migrations
+# CLAUDE.md - 3000_database_migrations
 
 ## Purpose
 
@@ -58,7 +58,7 @@ Each SQL file in `migrations/` represents one schema version. Metadata is tracke
 
 This is for human reference only — no automation depends on it.
 
-**Image ↔ Database Compatibility:** For tracking which application image version is compatible with which database schema version, see `0000_compatibility_matrix` repository.
+**Image ↔ Database Compatibility:** For tracking which application image version is compatible with which database schema version, see `1000_deploy_versions` repository.
 
 ## Git Workflow
 
